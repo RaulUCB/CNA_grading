@@ -28,6 +28,18 @@ class ReleaseVersionTests(unittest.TestCase):
         )
         self.assertIsNone(grade_cna.get_latest_release())
 
+    @patch("grade_cna.urlopen")
+    def test_update_check_uses_only_linux_release_tags(self, urlopen):
+        response = unittest.mock.MagicMock()
+        response.__enter__.return_value = io.BytesIO(json.dumps([
+            {"tag_name": "v1.2.0"},
+            {"tag_name": "linux-v1.0.0"},
+            {"tag_name": "linux-v1.1.0"},
+        ]).encode("utf-8"))
+        urlopen.return_value = response
+
+        self.assertEqual(grade_cna.get_latest_release(), "1.1.0")
+
 
 class OllamaModelFallbackTests(unittest.TestCase):
     @staticmethod
@@ -136,6 +148,94 @@ class CustomInstructionTests(unittest.TestCase):
             ):
                 grade_cna.save_custom_instructions(instructions)
                 self.assertEqual(grade_cna.load_custom_instructions(), instructions)
+
+
+class GeminiBackendTests(unittest.TestCase):
+    def test_remote_ollama_configuration_sets_api_urls(self):
+        with (
+            patch.object(grade_cna, "GRADING_BACKEND"),
+            patch.object(grade_cna, "GRADING_URL"),
+            patch.object(grade_cna, "GRADING_MODEL"),
+            patch.object(grade_cna, "OLLAMA_URL"),
+            patch.object(grade_cna, "OLLAMA_TAGS_URL"),
+            patch.object(grade_cna, "ACTIVE_OLLAMA_MODEL"),
+            patch.object(grade_cna, "AUTO_SUBMIT_GRADES"),
+            patch.dict("os.environ", {"CNA_REMOTE_OLLAMA_URL": ""}, clear=False),
+            patch("builtins.input", side_effect=["2", "http://ollama.example:11434/api/generate", "n"]),
+            patch("builtins.print"),
+        ):
+            grade_cna.configure_grading_backend()
+
+            self.assertEqual(grade_cna.GRADING_BACKEND, "remote Ollama")
+            self.assertEqual(
+                grade_cna.OLLAMA_URL,
+                "http://ollama.example:11434/api/generate",
+            )
+            self.assertEqual(
+                grade_cna.OLLAMA_TAGS_URL,
+                "http://ollama.example:11434/api/tags",
+            )
+            self.assertFalse(grade_cna.AUTO_SUBMIT_GRADES)
+
+    def test_gemini_configuration_accepts_key_and_auto_submit_choice(self):
+        with (
+            patch.object(grade_cna, "GRADING_BACKEND"),
+            patch.object(grade_cna, "GRADING_URL"),
+            patch.object(grade_cna, "GRADING_MODEL"),
+            patch.object(grade_cna, "GRADING_API_KEY"),
+            patch.object(grade_cna, "AUTO_SUBMIT_GRADES"),
+            patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"}, clear=False),
+            patch("builtins.input", side_effect=["3", "y"]),
+            patch("builtins.print"),
+        ):
+            grade_cna.configure_grading_backend()
+
+            self.assertEqual(grade_cna.GRADING_BACKEND, "Google Gemini free tier")
+            self.assertEqual(grade_cna.GRADING_MODEL, "gemini-3.5-flash-lite")
+            self.assertEqual(grade_cna.GRADING_API_KEY, "test-key")
+            self.assertTrue(grade_cna.AUTO_SUBMIT_GRADES)
+
+    @patch("grade_cna.urlopen")
+    def test_gemini_request_uses_key_and_parses_assessment(self, urlopen):
+        assessment = {
+            "in_english": True,
+            "understandable": True,
+            "relevant": True,
+            "feedback": "Nice response.",
+        }
+        response = unittest.mock.MagicMock()
+        response.__enter__.return_value = io.BytesIO(json.dumps({
+            "candidates": [{
+                "content": {"parts": [{"text": json.dumps(assessment)}]}
+            }]
+        }).encode("utf-8"))
+        urlopen.return_value = response
+
+        with (
+            patch.object(grade_cna, "GRADING_BACKEND", "Google Gemini free tier"),
+            patch.object(
+                grade_cna,
+                "GRADING_URL",
+                "https://generativelanguage.googleapis.com/v1beta/"
+                "models/gemini-3.5-flash-lite:generateContent",
+            ),
+            patch.object(grade_cna, "GRADING_MODEL", "gemini-3.5-flash-lite"),
+            patch.object(grade_cna, "GRADING_API_KEY", "test-key"),
+            patch("builtins.print"),
+        ):
+            result = grade_cna.suggest_grade(
+                "Describe your classroom.", "I like my classroom."
+            )
+
+        request = urlopen.call_args.args[0]
+        headers = {key.lower(): value for key, value in request.headers.items()}
+        payload = json.loads(request.data.decode("utf-8"))
+        self.assertEqual(result, ("Correct", "Nice response."))
+        self.assertEqual(headers["x-goog-api-key"], "test-key")
+        self.assertEqual(
+            payload["generationConfig"]["responseMimeType"], "application/json"
+        )
+        self.assertIn("I like my classroom.", payload["contents"][0]["parts"][0]["text"])
 
 
 if __name__ == "__main__":

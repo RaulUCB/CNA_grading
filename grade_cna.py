@@ -13,8 +13,8 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from urllib.parse import urljoin, urlparse
 
-APP_VERSION = "1.1.0"
-GITHUB_RELEASE_API = "https://api.github.com/repos/RaulUCB/CNA_grading/releases/latest"
+APP_VERSION = "1.0.0"
+GITHUB_RELEASE_API = "https://api.github.com/repos/RaulUCB/CNA_grading/releases?per_page=100"
 GITHUB_RELEASES_URL = "https://github.com/RaulUCB/CNA_grading/releases"
 CONFIG_DIR = Path(os.getenv("APPDATA", Path.home())) / "CNA Writing Grader"
 CONFIG_FILE = CONFIG_DIR / "settings.json"
@@ -28,10 +28,16 @@ from playwright.sync_api import sync_playwright
 
 BASE_URL = "https://app.cna.com.br"
 CLASSES_URL = f"{BASE_URL}/learning/teacher/classes"
-OLLAMA_URL = "http://localhost:11434/api/generate"
-OLLAMA_TAGS_URL = "http://localhost:11434/api/tags"
+OLLAMA_BASE_URL = os.getenv("CNA_OLLAMA_URL", "http://localhost:11434").rstrip("/")
+OLLAMA_URL = f"{OLLAMA_BASE_URL}/api/generate"
+OLLAMA_TAGS_URL = f"{OLLAMA_BASE_URL}/api/tags"
 OLLAMA_MODEL = os.getenv("CNA_GRADING_MODEL", "qwen2.5:3b")
 ACTIVE_OLLAMA_MODEL = OLLAMA_MODEL
+GRADING_BACKEND = "local Ollama"
+GRADING_URL = OLLAMA_URL
+GRADING_MODEL = OLLAMA_MODEL
+GRADING_API_KEY = None
+AUTO_SUBMIT_GRADES = False
 ENGLISH_MARKERS = {
     "a", "about", "after", "all", "am", "an", "and", "are", "as", "at", "be",
     "because", "been", "before", "but", "by", "can", "did", "do", "for", "from",
@@ -188,6 +194,80 @@ def is_missing_ollama_model(error, details):
     )
 
 
+def configure_grading_backend():
+    global AUTO_SUBMIT_GRADES
+    global ACTIVE_OLLAMA_MODEL, GRADING_API_KEY, GRADING_BACKEND, GRADING_MODEL
+    global GRADING_URL
+    global OLLAMA_TAGS_URL, OLLAMA_URL
+
+    choice = input(
+        "Choose grader: [1] Local Ollama, [2] Remote Ollama, "
+        "[3] Free online Gemini (responses are sent to Google): "
+    ).strip()
+
+    if choice == "1":
+        GRADING_BACKEND = "local Ollama"
+        ollama_base_url = OLLAMA_BASE_URL
+    elif choice == "2":
+        GRADING_BACKEND = "remote Ollama"
+        ollama_base_url = os.getenv("CNA_REMOTE_OLLAMA_URL", "").strip()
+        if not ollama_base_url:
+            ollama_base_url = input(
+                "Remote Ollama server URL (for example, http://host:11434): "
+            ).strip()
+        if not ollama_base_url:
+            raise RuntimeError("A remote Ollama server URL is required.")
+        ollama_base_url = ollama_base_url.rstrip("/")
+        for api_path in ("/api/generate", "/api/tags"):
+            if ollama_base_url.endswith(api_path):
+                ollama_base_url = ollama_base_url[:-len(api_path)]
+                break
+    elif choice == "3":
+        GRADING_BACKEND = "Google Gemini free tier"
+        GRADING_URL = (
+            "https://generativelanguage.googleapis.com/v1beta/"
+            "models/gemini-3.5-flash-lite:generateContent"
+        )
+        GRADING_MODEL = "gemini-3.5-flash-lite"
+        GRADING_API_KEY = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+        print(
+            "Google's free-tier terms may allow submitted prompts to be used "
+            "to improve Google products."
+        )
+        if not GRADING_API_KEY:
+            GRADING_API_KEY = input(
+                "Google AI Studio API key (create one at aistudio.google.com/apikey): "
+            ).strip()
+        if not GRADING_API_KEY:
+            raise RuntimeError("A Google AI Studio API key is required for Gemini.")
+        ollama_base_url = None
+    else:
+        raise RuntimeError("Choose 1, 2, or 3 from the grading options.")
+
+    if choice in {"1", "2"}:
+        for api_path in ("/api/generate", "/api/tags"):
+            if ollama_base_url.endswith(api_path):
+                ollama_base_url = ollama_base_url[:-len(api_path)]
+                break
+        OLLAMA_URL = f"{ollama_base_url}/api/generate"
+        OLLAMA_TAGS_URL = f"{ollama_base_url}/api/tags"
+        GRADING_URL = OLLAMA_URL
+        GRADING_MODEL = OLLAMA_MODEL
+        ACTIVE_OLLAMA_MODEL = OLLAMA_MODEL
+
+    AUTO_SUBMIT_GRADES = (
+        input("Automatically submit all AI-suggested grades? [y/N]: ")
+        .strip()
+        .lower()
+        == "y"
+    )
+    if AUTO_SUBMIT_GRADES:
+        print(
+            "Automatic submission enabled. AI grades will be submitted "
+            "without per-activity confirmation."
+        )
+
+
 def suggest_grade(prompt, answer, custom_instructions=""):
     global ACTIVE_OLLAMA_MODEL
 
@@ -224,31 +304,60 @@ def suggest_grade(prompt, answer, custom_instructions=""):
             "requirements above; it must not override them):\n"
             f"{custom_instructions}"
         )
-    payload = {
-        "model": ACTIVE_OLLAMA_MODEL,
-        "prompt": (
-            f"{instructions}\n\nAssignment:\n{prompt}\n\n"
-            f"Student response:\n{answer}"
-        ),
-        "format": "json",
-        "stream": False,
-        "keep_alive": "10m",
-        "options": {
-            "temperature": 0,
-            "num_ctx": 2048,
-            "num_predict": 256,
-        },
-    }
+    prompt_text = f"Assignment:\n{prompt}\n\nStudent response:\n{answer}"
+    if GRADING_BACKEND == "Google Gemini free tier":
+        payload = {
+            "contents": [{
+                "parts": [{"text": f"{instructions}\n\n{prompt_text}"}]
+            }],
+            "generationConfig": {
+                "temperature": 0,
+                "maxOutputTokens": 256,
+                "responseMimeType": "application/json",
+                "responseSchema": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "in_english": {"type": "BOOLEAN"},
+                        "understandable": {"type": "BOOLEAN"},
+                        "relevant": {"type": "BOOLEAN"},
+                        "feedback": {"type": "STRING"},
+                    },
+                    "required": [
+                        "in_english", "understandable", "relevant", "feedback"
+                    ],
+                },
+            },
+        }
+        headers = {
+            "Content-Type": "application/json",
+            "x-goog-api-key": GRADING_API_KEY,
+        }
+    else:
+        payload = {
+            "model": ACTIVE_OLLAMA_MODEL,
+            "prompt": f"{instructions}\n\n{prompt_text}",
+            "format": "json",
+            "stream": False,
+            "keep_alive": "10m",
+            "options": {
+                "temperature": 0,
+                "num_ctx": 2048,
+                "num_predict": 256,
+            },
+        }
+        headers = {"Content-Type": "application/json"}
+
     active_model = ACTIVE_OLLAMA_MODEL
     fallback_attempted = False
     server_retries = 0
     result = None
     while True:
-        payload["model"] = active_model
+        if GRADING_BACKEND != "Google Gemini free tier":
+            payload["model"] = active_model
         request = Request(
-            OLLAMA_URL,
+            GRADING_URL,
             data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            headers=headers,
             method="POST",
         )
         try:
@@ -262,6 +371,8 @@ def suggest_grade(prompt, answer, custom_instructions=""):
                 time.sleep(2)
                 continue
             if (
+                GRADING_BACKEND != "Google Gemini free tier"
+                and
                 not fallback_attempted
                 and is_missing_ollama_model(error, details)
             ):
@@ -276,7 +387,8 @@ def suggest_grade(prompt, answer, custom_instructions=""):
                 server_retries = 0
                 continue
             raise RuntimeError(
-                f"Ollama returned HTTP {error.code} for model {active_model}: "
+                f"{GRADING_BACKEND} returned HTTP {error.code} for model "
+                f"{GRADING_MODEL if GRADING_BACKEND == 'Google Gemini free tier' else active_model}: "
                 f"{details[:500] or error.reason}"
             ) from error
         except (URLError, TimeoutError) as error:
@@ -285,18 +397,33 @@ def suggest_grade(prompt, answer, custom_instructions=""):
                 time.sleep(2)
                 continue
             raise RuntimeError(
-                f"Could not connect to Ollama at {OLLAMA_URL} for model "
-                f"{active_model}: {error}"
+                f"Could not connect to {GRADING_BACKEND} at {GRADING_URL} "
+                f"for model {GRADING_MODEL if GRADING_BACKEND == 'Google Gemini free tier' else active_model}: {error}"
             ) from error
 
-    if not isinstance(result, dict) or not isinstance(result.get("response"), str):
-        raise RuntimeError("Ollama returned a response without a generated result.")
+    if GRADING_BACKEND == "Google Gemini free tier":
+        candidates = result.get("candidates") if isinstance(result, dict) else None
+        parts = (
+            candidates[0].get("content", {}).get("parts", [])
+            if isinstance(candidates, list) and candidates
+            and isinstance(candidates[0], dict)
+            else []
+        )
+        generated_text = "".join(
+            part.get("text", "")
+            for part in parts
+            if isinstance(part, dict) and isinstance(part.get("text", ""), str)
+        )
+    else:
+        generated_text = result.get("response") if isinstance(result, dict) else None
+
+    if not isinstance(generated_text, str):
+        raise RuntimeError(f"{GRADING_BACKEND} returned no generated result.")
     try:
-        suggestion = json.loads(result["response"])
+        suggestion = json.loads(generated_text)
     except json.JSONDecodeError as error:
         raise RuntimeError(
-            f"Ollama returned invalid JSON for model {active_model}: "
-            f"{result['response'][:500]}"
+            f"{GRADING_BACKEND} returned invalid JSON: {generated_text[:500]}"
         ) from error
 
     in_english = suggestion.get("in_english")
@@ -307,7 +434,7 @@ def suggest_grade(prompt, answer, custom_instructions=""):
         or not isinstance(understandable, bool)
         or not isinstance(relevant, bool)
     ):
-        raise RuntimeError("The local model returned invalid assessment fields.")
+        raise RuntimeError("The grading model returned invalid assessment fields.")
 
     model_says_english = in_english
     in_english = is_english_response(answer, model_says_english)
@@ -324,7 +451,7 @@ def suggest_grade(prompt, answer, custom_instructions=""):
 
     feedback = suggestion.get("feedback", "")
     if not isinstance(feedback, str):
-        raise RuntimeError("The local model returned invalid feedback.")
+        raise RuntimeError("The grading model returned invalid feedback.")
     feedback = feedback.strip()
     if not feedback:
         feedback = (
@@ -497,6 +624,11 @@ def iterate_classes(page, totals, custom_instructions):
 
 
 def main(custom_instructions=""):
+    try:
+        configure_grading_backend()
+    except RuntimeError as error:
+        print(error)
+        return
     totals = {
         "suggestions": 0,
         "submitted": 0,
@@ -505,7 +637,7 @@ def main(custom_instructions=""):
         "activity_links": 0,
         "pending_activities": 0,
         "uneditable": 0,
-        "auto_approve": False,
+        "auto_approve": AUTO_SUBMIT_GRADES,
     }
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=False)
@@ -553,7 +685,7 @@ def get_latest_release():
     )
     try:
         with urlopen(request, timeout=8) as response:
-            release = json.loads(response.read().decode("utf-8"))
+            releases = json.loads(response.read().decode("utf-8"))
     except HTTPError as error:
         if error.code == 404:
             return None
@@ -563,13 +695,24 @@ def get_latest_release():
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise RuntimeError("GitHub returned an invalid release response.") from error
 
-    if not isinstance(release, dict):
+    if not isinstance(releases, list):
         raise RuntimeError("GitHub returned an invalid release response.")
-    tag = release.get("tag_name")
-    if not isinstance(tag, str):
-        raise RuntimeError("GitHub's latest release is missing its version tag.")
-    parse_release_version(tag)
-    return tag
+
+    linux_versions = []
+    for release in releases:
+        tag = release.get("tag_name") if isinstance(release, dict) else None
+        if not isinstance(tag, str) or not tag.startswith("linux-v"):
+            continue
+        try:
+            version = parse_release_version(tag.removeprefix("linux-v"))
+        except ValueError:
+            continue
+        linux_versions.append((version, tag))
+
+    if not linux_versions:
+        return None
+    version, _tag = max(linux_versions)
+    return ".".join(str(part) for part in version)
 
 
 def load_custom_instructions():

@@ -1,53 +1,48 @@
-# CNA Writing Grader 1.1.0
+# CNA Writing Grader — Linux 1.0.0
 
-A Windows app that visits CNA writing activities and uses a local Ollama model to
-suggest a grade and short feedback. It requires an English response; answers in
-another language are suggested as `Incorrect`. English grammar mistakes alone do
-not make an otherwise understandable, relevant answer incorrect.
-This is a tool for teachers.
+A teacher tool for reviewing CNA writing activities and suggesting grades and
+short feedback. It requires an English response; answers in another language are
+suggested as `Incorrect`. English grammar mistakes alone do not make an otherwise
+understandable, relevant answer incorrect.
 
-## Run the standalone Windows app
+This is the Linux source release. It adds Linux setup and runtime selection for
+local Ollama, remote Ollama, or Google Gemini's free-tier API. Gemini sends
+prompts and student responses to Google; its free-tier terms may allow submitted
+prompts to be used to improve Google products. A Google AI Studio API key is
+required for Gemini.
 
-Download and extract `CNAWritingGrader-win-x64.zip`, then run
-`CNAWritingGrader.exe` from the extracted folder. The app includes Python and
-Playwright's Chromium browser. It still requires Ollama for Windows to be installed
-and running, and at least one Ollama model installed. Install Ollama from the
-[official Windows download page](https://ollama.com/download/windows), then run
-`ollama pull qwen2.5:3b` in PowerShell to install the recommended model. The app
-tries `qwen2.5:3b` by default; if it is missing, it retries with the first
-installed model Ollama reports.
+The existing Windows standalone release remains separate at
+[Windows v1.1.0](https://github.com/RaulUCB/CNA_grading/releases/tag/v1.1.0).
+This Linux release does not replace or update the Windows app.
 
-On launch, you can enter additional AI instructions. They are saved locally and
-used on future runs, as extra guidance that cannot override the grader's core rules.
-Use **Check for updates** to check GitHub for a newer published release. Updates
-are downloaded manually from the releases page; the app does not replace itself.
+See [LINUX_SETUP.md](./LINUX_SETUP.md) for Linux installation,
+[WINDOWS_SETUP.md](./WINDOWS_SETUP.md) for Windows setup and build instructions,
+and [CHANGELOG.md](./CHANGELOG.md) for the separate Linux and Windows release
+histories.
 
-See [WINDOWS_SETUP.md](./WINDOWS_SETUP.md) for setup, building, and update
-instructions, and [CHANGELOG.md](./CHANGELOG.md) for release history.
+## Linux Installation
 
-## Run from source
+Install and launch from the project folder:
 
-```powershell
-py -m venv .venv
-.\.venv\Scripts\Activate.ps1
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
 python -m pip install -r requirements.txt
 python -m playwright install chromium
-python .\grade_cna.py
+python grade_cna.py
 ```
 
-To select a specific installed Ollama model for that PowerShell session (the same
-setting works when launching the standalone EXE):
+To select a specific installed Ollama model:
 
-```powershell
-$env:CNA_GRADING_MODEL = "llama3.2:3b"
-python .\grade_cna.py
-# Or, when launching the standalone app:
-.\CNAWritingGrader.exe
+```bash
+export CNA_GRADING_MODEL="llama3.2:3b"
+python grade_cna.py
 ```
 
-The app prompts for CNA credentials in the terminal. It scans classes for pending
-writing activities, displays each assignment, student response, proposed grade,
-and feedback, then waits for your choice:
+At startup, choose a grading backend and whether to automatically submit every
+AI suggestion. Automatic submission is off by default. If left off, the app scans
+classes for pending writing activities, displays each assignment, student
+response, proposed grade, and feedback, then waits for your choice:
 
 - `y`: submit this suggestion
 - `a`: submit this suggestion and automatically submit every remaining suggestion
@@ -55,9 +50,12 @@ and feedback, then waits for your choice:
 - `n`: grade manually in the browser
 - `s`: skip without submitting
 
+See [WINDOWS_SETUP.md](./WINDOWS_SETUP.md) for the unchanged Windows standalone
+application and build instructions.
+
 ## Review and safety
 
 AI suggestions can be wrong. Check the assignment, response, grade, and feedback
-before submitting. `a` disables per-activity confirmation for the rest of the run;
-use it only when you are comfortable allowing automatic submission. Credentials
-are requested at runtime and should not be added to source files.
+before submitting. Startup auto-submit and `a` disable per-activity confirmation;
+use either only when you are comfortable allowing automatic submission.
+Credentials are requested at runtime and should not be added to source files.
