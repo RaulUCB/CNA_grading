@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Add selectable local Ollama, remote Ollama, and Google Gemini grading backends.
+- Document Windows setup, backend configuration, and student-data privacy considerations.
+
 ## 1.1.0
 
 - Add a Windows standalone distribution with Python and Playwright Chromium bundled.

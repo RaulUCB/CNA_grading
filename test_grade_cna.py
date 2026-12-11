@@ -138,5 +138,106 @@ class CustomInstructionTests(unittest.TestCase):
                 self.assertEqual(grade_cna.load_custom_instructions(), instructions)
 
 
+class GradingBackendTests(unittest.TestCase):
+    def setUp(self):
+        self.backend_state = {
+            name: getattr(grade_cna, name)
+            for name in (
+                "ACTIVE_OLLAMA_MODEL",
+                "GRADING_BACKEND",
+                "GRADING_URL",
+                "GRADING_MODEL",
+                "GRADING_API_KEY",
+            )
+        }
+
+    def tearDown(self):
+        for name, value in self.backend_state.items():
+            setattr(grade_cna, name, value)
+
+    def test_remote_ollama_url_is_normalized_and_used(self):
+        model_response = {
+            "response": json.dumps(
+                {
+                    "in_english": True,
+                    "understandable": True,
+                    "relevant": True,
+                    "feedback": "Good answer.",
+                }
+            )
+        }
+        response = unittest.mock.MagicMock()
+        response.__enter__.return_value = io.BytesIO(
+            json.dumps(model_response).encode("utf-8")
+        )
+
+        with (
+            patch.dict(
+                "os.environ",
+                {"CNA_REMOTE_OLLAMA_URL": "http://grader:11434/"},
+                clear=False,
+            ),
+            patch("builtins.input", return_value="2"),
+            patch("grade_cna.urlopen", return_value=response) as urlopen,
+        ):
+            grade_cna.configure_grading_backend()
+            result = grade_cna.suggest_grade(
+                "Describe your classroom.",
+                "I like my classroom.",
+                "Keep feedback encouraging.",
+            )
+
+        self.assertEqual(grade_cna.GRADING_BACKEND, "remote Ollama")
+        self.assertEqual(
+            grade_cna.GRADING_URL, "http://grader:11434/api/generate"
+        )
+        self.assertEqual(result, ("Correct", "Good answer."))
+        request = urlopen.call_args.args[0]
+        payload = json.loads(request.data.decode("utf-8"))
+        self.assertEqual(request.full_url, grade_cna.GRADING_URL)
+        self.assertIn("Keep feedback encouraging.", payload["prompt"])
+
+    def test_gemini_request_uses_key_and_parses_assessment(self):
+        assessment = {
+            "in_english": True,
+            "understandable": True,
+            "relevant": True,
+            "feedback": "Good answer.",
+        }
+        response_data = {
+            "candidates": [
+                {"content": {"parts": [{"text": json.dumps(assessment)}]}}
+            ]
+        }
+        response = unittest.mock.MagicMock()
+        response.__enter__.return_value = io.BytesIO(
+            json.dumps(response_data).encode("utf-8")
+        )
+
+        with (
+            patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"}),
+            patch("builtins.input", return_value="3"),
+            patch("builtins.print"),
+            patch("grade_cna.urlopen", return_value=response) as urlopen,
+        ):
+            grade_cna.configure_grading_backend()
+            result = grade_cna.suggest_grade(
+                "What did you do?",
+                "I went to school and played.",
+                "Keep feedback encouraging.",
+            )
+
+        self.assertEqual(grade_cna.GRADING_BACKEND, "Google Gemini")
+        self.assertEqual(result, ("Correct", "Good answer."))
+        request = urlopen.call_args.args[0]
+        payload = json.loads(request.data.decode("utf-8"))
+        self.assertIn("gemini-3.5-flash-lite:generateContent", request.full_url)
+        self.assertEqual(request.get_header("X-goog-api-key"), "test-key")
+        self.assertIn(
+            "Keep feedback encouraging.",
+            payload["contents"][0]["parts"][0]["text"],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
