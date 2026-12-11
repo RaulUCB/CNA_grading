@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.2.0
 
 - Add selectable local Ollama, remote Ollama, and Google Gemini grading backends.
 - Document Windows setup, backend configuration, and student-data privacy considerations.
+- Build and publish the Windows ZIP automatically from GitHub Actions on version tags.
 
 ## 1.1.0
 

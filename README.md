@@ -1,4 +1,4 @@
-# CNA Writing Grader 1.1.0
+# CNA Writing Grader 1.2.0
 
 A Windows app that visits CNA writing activities and suggests a grade and short
 feedback using local Ollama, remote Ollama, or Google Gemini. It requires an English

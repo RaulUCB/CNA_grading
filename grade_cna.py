@@ -13,7 +13,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from urllib.parse import urljoin, urlparse
 
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 GITHUB_RELEASE_API = "https://api.github.com/repos/RaulUCB/CNA_grading/releases/latest"
 GITHUB_RELEASES_URL = "https://github.com/RaulUCB/CNA_grading/releases"
 CONFIG_DIR = Path(os.getenv("APPDATA", Path.home())) / "CNA Writing Grader"

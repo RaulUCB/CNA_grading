@@ -1,4 +1,4 @@
-# CNA Writing Grader 1.1.0 — Windows Setup
+# CNA Writing Grader 1.2.0 — Windows Setup
 
 The grader visits classes, students, and pending writing activities. Local Ollama,
 remote Ollama, or Google Gemini suggests `Correto` when an answer is in English,
@@ -120,10 +120,10 @@ script installs its packaging dependencies, downloads Chromium, and creates:
 - `dist\CNAWritingGrader-win-x64.zip`, ready to distribute or attach to a GitHub release
 
 The app runs grading interactions in a console, so keep the console window open.
-To publish an update, create a GitHub release with a version tag such as `v1.2.0`
-and attach the generated ZIP. Update `APP_VERSION` in `grade_cna.py` before making
-the next release. See [CHANGELOG.md](./CHANGELOG.md) for the published feature
-history.
+To publish a release, update `APP_VERSION` and `CHANGELOG.md`, then push a version
+tag such as `v1.3.0`. The GitHub Actions workflow runs the tests, builds the Windows
+ZIP, and publishes it as a GitHub release asset. Check the Actions run before
+sharing the release page. See [CHANGELOG.md](./CHANGELOG.md) for release history.
 
 If PowerShell blocks environment activation, run this once in that PowerShell window and activate again:
 

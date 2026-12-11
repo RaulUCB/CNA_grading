@@ -1,0 +1,60 @@
+name: Build and publish Windows release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Create virtual environment
+        shell: pwsh
+        run: py -3.11 -m venv .venv
+
+      - name: Install build dependencies
+        shell: pwsh
+        run: |
+          & .\.venv\Scripts\python.exe -m pip install --upgrade pip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run unit tests
+        shell: pwsh
+        run: |
+          & .\.venv\Scripts\python.exe -m unittest discover -s . -p test_grade_cna.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build Windows distribution
+        shell: pwsh
+        run: .\build_windows.ps1
+
+      - name: Publish GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $version = $env:RELEASE_TAG -replace '^v', ''
+          $notes = @"
+          CNA Writing Grader $version adds selectable local Ollama, remote Ollama, and Google Gemini grading backends.
+
+          Review each AI suggestion before submitting. Gemini sends assignment prompts and student responses to Google; see WINDOWS_SETUP.md for privacy details and backend setup.
+          "@
+          gh release create $env:RELEASE_TAG `
+            dist/CNAWritingGrader-win-x64.zip `
+            --title "CNA Writing Grader $version" `
+            --notes $notes
